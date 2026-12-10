@@ -43,6 +43,21 @@ class User extends Authenticatable
         ];
     }
 
+    public function separations(): HasMany
+    {
+        return $this->hasMany(Separation::class);
+    }
+
+    public function patterns(): HasMany
+    {
+        return $this->hasMany(Pattern::class);
+    }
+
+    public function socialAccounts(): HasMany
+    {
+        return $this->hasMany(SocialAccount::class);
+    }
+
     public function devices(): HasMany
     {
         return $this->hasMany(MobileDevice::class);

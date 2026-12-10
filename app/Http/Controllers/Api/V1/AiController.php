@@ -88,13 +88,16 @@ TXT;
     /** Keeps only what a pattern holds, with sane limits (same format as synced patterns). */
     protected function cleanPattern(array $j, int $bars): array
     {
-        $spb = in_array((int) ($j['steps_per_beat'] ?? 4), [2, 3, 4], true) ? (int) $j['steps_per_beat'] : 4;
+        $spb = (int) ($j['steps_per_beat'] ?? 4);
+        if (!in_array($spb, [2, 3, 4], true)) $spb = 4;
+        $unit = (int) ($j['beat_unit'] ?? 4);
+        if (!in_array($unit, [4, 8], true)) $unit = 4;
         $beats = max(1, min(12, (int) ($j['beats_per_bar'] ?? 4)));
         $bars = max(1, min(4, (int) ($j['bars'] ?? $bars)));
         $total = $beats * $spb * $bars;
 
         $tracks = [];
-        foreach ($j['tracks'] as $voice => $hits) {
+        foreach ((array) ($j['tracks'] ?? []) as $voice => $hits) {
             if (!in_array($voice, self::VOICES, true) || !is_array($hits)) continue;
             $row = [];
             foreach ($hits as $h) {
@@ -113,7 +116,7 @@ TXT;
             'genre'          => mb_substr((string) ($j['genre'] ?? ''), 0, 40),
             'bpm'            => max(40, min(250, (float) ($j['bpm'] ?? 100))),
             'beats_per_bar'  => $beats,
-            'beat_unit'      => in_array((int) ($j['beat_unit'] ?? 4), [4, 8], true) ? (int) $j['beat_unit'] : 4,
+            'beat_unit'      => $unit,
             'steps_per_beat' => $spb,
             'bars'           => $bars,
             'swing'          => max(0, min(0.6, (float) ($j['swing'] ?? 0))),

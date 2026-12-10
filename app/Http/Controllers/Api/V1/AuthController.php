@@ -6,6 +6,7 @@ use App\Models\MobileDevice;
 use App\Models\SocialAccount;
 use App\Models\User;
 use App\Services\Api\ApiUserPresenter;
+use App\Services\Auth\ResetCodes;
 use App\Services\Auth\SocialTokens;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -24,9 +25,6 @@ use Illuminate\Validation\Rules\Password;
  */
 class AuthController extends ApiController
 {
-    protected const RESET_TTL_MINUTES = 15;
-    protected const RESET_MAX_TRIES   = 5;
-
     protected const DEVICE_RULES = [
         'device_name' => 'nullable|string|max:120',
         'platform'    => 'nullable|in:android,ios,macos,windows,linux,web',
@@ -196,27 +194,9 @@ class AuthController extends ApiController
     public function forgotPassword(Request $request)
     {
         $request->validate(['email' => 'required|email|max:191']);
-        $answer = $this->ok(null, 'If that e-mail has a Qsounds account, a reset code has been sent to it.');
+        ResetCodes::send($request->email);
 
-        $user = User::where('email', mb_strtolower(trim($request->email)))->first();
-        if (!$user || $user->is_disabled) return $answer;
-        if (Cache::has($this->resetKey($user) . ':sent')) return $answer; // one code a minute
-
-        $code = (string) random_int(100000, 999999);
-        Cache::put($this->resetKey($user), ['hash' => Hash::make($code), 'tries' => 0], now()->addMinutes(self::RESET_TTL_MINUTES));
-        Cache::put($this->resetKey($user) . ':sent', 1, now()->addMinute());
-
-        try {
-            $app = config('app.name');
-            Mail::raw(
-                "Your {$app} password reset code is {$code}.\n\nIt expires in " . self::RESET_TTL_MINUTES . " minutes. If you did not ask for this, you can ignore this e-mail.",
-                fn ($m) => $m->to($user->email, $user->name)->subject("{$app} password reset code")
-            );
-        } catch (\Throwable $e) {
-            Log::warning('Password reset code not sent', ['user' => $user->id, 'error' => $e->getMessage()]);
-        }
-
-        return $answer;
+        return $this->ok(null, 'If that e-mail has a Qsounds account, a reset code has been sent to it.');
     }
 
     public function resetPassword(Request $request)
@@ -227,23 +207,13 @@ class AuthController extends ApiController
             'password' => ['required', 'confirmed', Password::min(8)->letters()->numbers()],
         ] + self::DEVICE_RULES);
 
-        $wrong = fn () => $this->fail('That code is wrong or has expired. Request a new one.', 422, 'invalid_code', [
-            'code' => ['That code is wrong or has expired. Request a new one.'],
-        ]);
-
-        $user = User::where('email', mb_strtolower(trim($data['email'])))->first();
-        if (!$user || $user->is_disabled) return $wrong();
-
-        $entry = Cache::get($this->resetKey($user));
-        if (!$entry || $entry['tries'] >= self::RESET_MAX_TRIES) return $wrong();
-
-        if (!Hash::check($data['code'], $entry['hash'])) {
-            $entry['tries']++;
-            Cache::put($this->resetKey($user), $entry, now()->addMinutes(self::RESET_TTL_MINUTES));
-            return $wrong();
+        $user = ResetCodes::check($data['email'], $data['code']);
+        if (!$user) {
+            return $this->fail('That code is wrong or has expired. Request a new one.', 422, 'invalid_code', [
+                'code' => ['That code is wrong or has expired. Request a new one.'],
+            ]);
         }
 
-        Cache::forget($this->resetKey($user));
         $user->forceFill(['password' => $data['password'], 'must_change_password' => false])->save();
         $user->tokens()->delete();
         $user->devices()->delete();
@@ -279,8 +249,4 @@ class AuthController extends ApiController
         ];
     }
 
-    protected function resetKey(User $user): string
-    {
-        return 'pw_reset:' . $user->id;
-    }
 }
