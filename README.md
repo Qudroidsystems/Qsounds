@@ -39,10 +39,24 @@ Base URL: `/api/v1`. Bearer tokens (Laravel Sanctum). Every response uses one en
 | POST / DELETE | `/devices` | push token for this device |
 | GET / POST | `/notifications…` | inbox |
 | GET | `/jobs`, `/jobs/{job_id}` | background job progress |
+| POST | `/sync/patterns` | two-way sync of the user's patterns (`since`, `changes` → `server_time`, `changes`) |
+| GET | `/grooves`, `/grooves/{slug}` | groove library (filters: `genre`, `difficulty`, `q`, `updated_since`) |
+| GET / POST / PUT / DELETE | `/admin/grooves…` | manage the library (admin role) |
+| GET / POST | `/separations` | list, or upload a song (`file`, `stems` = 2, 4 or 6) to split into stems |
+| GET / DELETE | `/separations/{id}` | progress, tempo, key, stems with waveform points; delete |
+| GET | `/separations/{id}/stems/{name}` | download one stem (MP3) |
+
+## Groove library
+
+`php artisan db:seed` loads the starter grooves from `database/seeders/data/grooves.json`, the same list the app
+ships with (`lib/data/grooves.dart`), so the library works offline from the first start and grows online.
 
 ## Production notes
 
 - A permanent queue worker (Supervisor) is needed for stem separation: jobs can run for minutes.
 - Cron: `* * * * * cd /path/to/qsounds && php artisan schedule:run`.
 - Firebase service-account JSON goes in `storage/app/fcm-service-account.json` (git-ignored).
-- Audio tools on the server: `pip install demucs` and `ffmpeg` (see `DEMUCS_BIN`, `FFMPEG_BIN`).
+- Audio tools on the server: `pip install demucs librosa` and `ffmpeg` (see `DEMUCS_BIN`, `FFMPEG_BIN`, `PYTHON_BIN`).
+  librosa is optional: without it, songs get no tempo or key.
+- PHP uploads: set `upload_max_filesize` and `post_max_size` to at least 64M (songs up to 60 MB).
+- A separation runs up to 30 minutes on a CPU: run the worker with `php artisan queue:work --timeout=1800`.

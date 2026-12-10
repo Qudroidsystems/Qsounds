@@ -39,6 +39,20 @@ return [
         'project_id'  => env('FCM_PROJECT_ID'),
     ],
 
+    // AI features (Claude, Anthropic Messages API).
+    'anthropic' => [
+        'key'   => env('ANTHROPIC_API_KEY'),
+        'model' => env('ANTHROPIC_MODEL', 'claude-sonnet-5-5'),
+    ],
+
+    // Sign in with Google / Apple: the client ids tokens must be made for (comma-separated).
+    'google' => [
+        'client_ids' => env('GOOGLE_CLIENT_IDS'),
+    ],
+    'apple' => [
+        'client_ids' => env('APPLE_CLIENT_IDS', 'com.qudroid.qsoundsxpro'),
+    ],
+
     // Audio tools on the server (installed with pip / apt, run by the queue worker).
     'audio' => [
         'demucs' => env('DEMUCS_BIN', 'demucs'),

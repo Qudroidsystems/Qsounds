@@ -9,10 +9,11 @@ use Spatie\Permission\Models\Role;
 
 class DatabaseSeeder extends Seeder
 {
-    /** Roles, and the first admin from ADMIN_* in .env. Safe to run again. */
+    /** Roles, the starter groove library, and the first admin from ADMIN_* in .env. Safe to run again. */
     public function run(): void
     {
         Role::findOrCreate(User::ROLE_ADMIN, 'web');
+        $this->call(GrooveSeeder::class);
 
         $email = env('ADMIN_EMAIL');
         if (!$email) {

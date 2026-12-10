@@ -3,13 +3,16 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Models\MobileDevice;
+use App\Models\SocialAccount;
 use App\Models\User;
 use App\Services\Api\ApiUserPresenter;
+use App\Services\Auth\SocialTokens;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rules\Password;
 
 /**
@@ -69,6 +72,55 @@ class AuthController extends ApiController
             return $this->fail('This account has been disabled. Please contact Qsounds support.', 403, 'account_disabled');
         }
 
+        $user->forceFill(['last_login_at' => now()])->saveQuietly();
+
+        return $this->ok($this->session($user, $data), 'Signed in.');
+    }
+
+    /**
+     * Google / Apple: the app sends the provider's signed token; the server checks it, then signs in
+     * the linked account, links an existing account with the same verified e-mail, or creates one.
+     */
+    public function social(Request $request, SocialTokens $tokens)
+    {
+        $data = $request->validate([
+            'provider' => 'required|in:google,apple',
+            'id_token' => 'required|string|max:5000',
+            'name'     => 'nullable|string|max:120',
+        ] + self::DEVICE_RULES);
+
+        try {
+            $who = $data['provider'] === 'google' ? $tokens->google($data['id_token']) : $tokens->apple($data['id_token']);
+        } catch (\Throwable $e) {
+            return $this->fail($e->getMessage(), 422, 'social_invalid');
+        }
+
+        $link = SocialAccount::where('provider', $data['provider'])->where('provider_id', $who['sub'])->first();
+        $user = $link?->user;
+
+        if (!$user) {
+            $email = $who['email'] ? mb_strtolower($who['email']) : null;
+            if (!$email) {
+                return $this->fail('Your Apple ID did not share an e-mail. Sign in once with "Share My Email", or use e-mail sign-up.', 422, 'social_no_email');
+            }
+            $user = User::where('email', $email)->first();
+            if ($user && !$who['email_verified']) {
+                return $this->fail('An account with this e-mail already exists. Sign in with your password.', 422, 'social_unverified');
+            }
+            if (!$user) {
+                $user = User::create([
+                    'name'     => trim($data['name'] ?? $who['name'] ?? '') ?: Str::before($email, '@'),
+                    'email'    => $email,
+                    'password' => Str::password(32), // a random one: they sign in with Google / Apple
+                ]);
+                $user->forceFill(['email_verified_at' => $who['email_verified'] ? now() : null])->save();
+            }
+            SocialAccount::create(['user_id' => $user->id, 'provider' => $data['provider'], 'provider_id' => $who['sub'], 'email' => $email]);
+        }
+
+        if ($user->is_disabled) {
+            return $this->fail('This account has been disabled. Please contact Qsounds support.', 403, 'account_disabled');
+        }
         $user->forceFill(['last_login_at' => now()])->saveQuietly();
 
         return $this->ok($this->session($user, $data), 'Signed in.');
