@@ -14,12 +14,13 @@ class Separation extends Model
     public const DONE = 'done';
     public const FAILED = 'failed';
 
-    protected $fillable = ['user_id', 'title', 'source_path', 'stem_count', 'status', 'job_id', 'bpm', 'song_key', 'duration_ms', 'stems', 'error'];
+    protected $fillable = ['user_id', 'title', 'source_path', 'stem_count', 'status', 'job_id', 'bpm', 'song_key', 'chords', 'duration_ms', 'stems', 'error'];
 
     protected function casts(): array
     {
         return [
             'stems'       => 'array',
+            'chords'      => 'array',
             'bpm'         => 'float',
             'duration_ms' => 'integer',
             'stem_count'  => 'integer',
@@ -61,6 +62,7 @@ class Separation extends Model
             'message'     => $p?->message ?? ($this->status === self::QUEUED ? 'Waiting in the queue' : null),
             'bpm'         => $this->bpm,
             'key'         => $this->song_key,
+            'chords'      => $this->status === self::DONE ? ($this->chords ?? []) : [],
             'duration_ms' => $this->duration_ms,
             'error'       => $this->status === self::FAILED ? ($this->error ?: 'The song could not be separated.') : null,
             'stems'       => $this->status !== self::DONE ? [] : array_map(fn ($s) => [

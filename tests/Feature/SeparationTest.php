@@ -43,3 +43,16 @@ test('only audio files are accepted', function () {
         ->assertStatus(422)
         ->assertJsonPath('code', 'validation_failed');
 });
+
+test('a finished separation includes its chords (Chord ID)', function () {
+    $user = User::factory()->create();
+    $sep = Separation::create([
+        'user_id' => $user->id, 'title' => 'Song', 'source_path' => 'x', 'status' => Separation::DONE, 'stems' => [],
+        'chords' => [[0.0, 2.0, 'C'], [2.0, 4.0, 'Am']],
+    ]);
+
+    $this->actingAs($user, 'sanctum')->getJson("/api/v1/separations/{$sep->id}")
+        ->assertOk()
+        ->assertJsonPath('data.chords.1.2', 'Am')
+        ->assertJsonCount(2, 'data.chords');
+});

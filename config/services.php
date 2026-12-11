@@ -57,6 +57,7 @@ return [
     'audio' => [
         'demucs' => env('DEMUCS_BIN', 'demucs'),
         'ffmpeg' => env('FFMPEG_BIN', 'ffmpeg'),
+        'python' => env('PYTHON_BIN', 'python3'),
     ],
 
 ];

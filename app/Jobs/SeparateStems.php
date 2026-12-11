@@ -82,8 +82,13 @@ class SeparateStems implements ShouldQueue
             }
             $disk->deleteDirectory($sep->folder() . '/demucs');
 
-            $job?->step(92, 'Finding tempo and key');
-            [$bpm, $key] = $this->analyze($source);
+            $job?->step(92, 'Finding tempo, key and chords');
+            // Chords are read from the harmonic stems (not drums or vocals).
+            $harmonic = array_values(array_map(
+                fn ($s) => $disk->path($s['path']),
+                array_filter($stems, fn ($s) => !in_array(strtolower($s['name']), ['drums', 'vocals'], true))
+            ));
+            [$bpm, $key, $chords] = $this->analyze($source, $harmonic);
 
             $sep->update([
                 'status'      => Separation::DONE,
@@ -91,6 +96,7 @@ class SeparateStems implements ShouldQueue
                 'duration_ms' => $duration,
                 'bpm'         => $bpm,
                 'song_key'    => $key,
+                'chords'      => $chords,
                 'error'       => null,
             ]);
             $job?->done(['separation_id' => $sep->id], 'Stems ready');
@@ -133,15 +139,24 @@ class SeparateStems implements ShouldQueue
         return [array_map(fn ($v) => round($v / $max, 3), $out), (int) round($n / $rate * 1000)];
     }
 
-    /** Tempo and key with scripts/analyze.py (librosa). Missing tools just give nulls. */
-    protected function analyze(string $file): array
+    /**
+     * Tempo, key and chords with scripts/analyze.py (librosa). Chords come from [$harmonic] stems
+     * when given. Missing tools just give nulls (the apps can then find chords on the device).
+     */
+    protected function analyze(string $file, array $harmonic = []): array
     {
         $script = base_path('scripts/analyze.py');
-        if (!is_file($script)) return [null, null];
-        $r = Process::timeout(300)->run([env('PYTHON_BIN', 'python3'), $script, $file]);
-        if (!$r->successful()) return [null, null];
+        if (!is_file($script)) return [null, null, null];
+        $r = Process::timeout(600)->run([config('services.audio.python'), $script, $file, ...$harmonic]);
+        if (!$r->successful()) return [null, null, null];
         $j = json_decode(trim($r->output()), true);
+        if (!is_array($j)) return [null, null, null];
 
-        return [isset($j['bpm']) ? round((float) $j['bpm'], 1) : null, $j['key'] ?? null];
+        $chords = [];
+        foreach ($j['chords'] ?? [] as $c) {
+            if (is_array($c) && count($c) >= 3) $chords[] = [round((float) $c[0], 2), round((float) $c[1], 2), mb_substr((string) $c[2], 0, 8)];
+        }
+
+        return [isset($j['bpm']) ? round((float) $j['bpm'], 1) : null, $j['key'] ?? null, $chords ?: null];
     }
 }
