@@ -24,8 +24,17 @@ class SeparationController extends ApiController
         return $this->paged($list, fn (Separation $s) => $s->toApi());
     }
 
+    /**
+     * Upload a song. Two ways, same answer:
+     *  - multipart/form-data with `file`, `stems`, `title` (the usual way);
+     *  - the raw audio as the body (Content-Type audio/* or application/octet-stream), with
+     *    `stems` and `title` in the query string and the file name in X-Filename (or `filename`).
+     *    Some hosts' firewalls refuse every multipart file upload; a raw body gets through.
+     */
     public function store(Request $request)
     {
+        $this->takeRawUpload($request);
+
         $data = $request->validate([
             'file'  => 'required|file|max:61440|mimes:mp3,wav,m4a,aac,flac,ogg,aif,aiff,mpga,mp4',
             'stems' => 'nullable|in:2,4,6',
@@ -83,6 +92,35 @@ class SeparationController extends ApiController
         $separation->delete();
 
         return $this->ok(null, 'Deleted.');
+    }
+
+    /** A raw audio body becomes the request's `file`, so validation and storage stay the same. */
+    protected function takeRawUpload(Request $request): void
+    {
+        if ($request->files->has('file')) return; // not hasFile(): that caches the file list before we add ours
+        $type = strtolower((string) $request->header('Content-Type'));
+        if (!str_starts_with($type, 'audio/') && !str_starts_with($type, 'video/mp4') && !str_starts_with($type, 'application/octet-stream')) return;
+
+        $tmp = tempnam(sys_get_temp_dir(), 'qs-upload-');
+        $in = fopen('php://input', 'rb');
+        $out = fopen($tmp, 'wb');
+        $bytes = ($in && $out) ? stream_copy_to_stream($in, $out) : 0;
+        if ($in) fclose($in);
+        if ($out) fclose($out);
+        if (!$bytes) {
+            // php://input is empty in some test and server setups: fall back to the body Laravel kept.
+            $bytes = (int) file_put_contents($tmp, $request->getContent());
+        }
+        if (!$bytes) {
+            @unlink($tmp);
+            return; // validation then answers "file is required"
+        }
+
+        app()->terminating(fn () => @unlink($tmp));
+
+        // X-Filename may be percent-encoded (headers are ASCII only).
+        $name = basename(rawurldecode((string) ($request->header('X-Filename') ?: $request->query('filename') ?: 'song.mp3')));
+        $request->files->set('file', new \Illuminate\Http\UploadedFile($tmp, $name, null, null, true));
     }
 
     protected function own(Request $request, Separation $s): void

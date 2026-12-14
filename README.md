@@ -42,7 +42,7 @@ Base URL: `/api/v1`. Bearer tokens (Laravel Sanctum). Every response uses one en
 | POST | `/sync/patterns` | two-way sync of the user's patterns (`since`, `changes` → `server_time`, `changes`) |
 | GET | `/grooves`, `/grooves/{slug}` | groove library (filters: `genre`, `difficulty`, `q`, `updated_since`) |
 | GET / POST / PUT / DELETE | `/admin/grooves…` | manage the library (admin role) |
-| GET / POST | `/separations` | list, or upload a song (`file`, `stems` = 2, 4 or 6) to split into stems |
+| GET / POST | `/separations` | list, or upload a song (`file`, `stems` = 2, 4 or 6) to split into stems; or send the raw audio as the body (`Content-Type: audio/*`, `?stems=&title=`, file name in `X-Filename`) |
 | GET / DELETE | `/separations/{id}` | progress, tempo, key, stems with waveform points; delete |
 | GET | `/separations/{id}/stems/{name}` | download one stem (MP3) |
 
@@ -59,4 +59,7 @@ ships with (`lib/data/grooves.dart`), so the library works offline from the firs
 - Audio tools on the server: `pip install demucs librosa` and `ffmpeg` (see `DEMUCS_BIN`, `FFMPEG_BIN`, `PYTHON_BIN`).
   librosa is optional: without it, songs get no tempo or key.
 - PHP uploads: set `upload_max_filesize` and `post_max_size` to at least 64M (songs up to 60 MB).
+- Some hosts' firewalls (ModSecurity / Imunify360) refuse every multipart file upload with an nginx "403 Forbidden"
+  page before PHP runs. Turn that rule off for the domain, or have the apps send the raw body (see `/separations`).
+- `DB_QUEUE_RETRY_AFTER` must stay above the separation timeout (1800 s); the default is 1900.
 - A separation runs up to 30 minutes on a CPU: run the worker with `php artisan queue:work --timeout=1800`.

@@ -58,7 +58,8 @@ class SeparateStems implements ShouldQueue
                 }
             });
             if ($result->failed()) {
-                throw new \RuntimeException('Demucs failed: ' . mb_substr(trim($result->errorOutput()), -800));
+                $why = trim($result->errorOutput()) ?: trim($result->output()) ?: 'exit code ' . $result->exitCode() . ' (is DEMUCS_BIN installed?)';
+                throw new \RuntimeException('Demucs failed: ' . mb_substr($why, -800));
             }
 
             // Demucs writes {out}/{model}/{song name}/{stem}.mp3
@@ -107,6 +108,17 @@ class SeparateStems implements ShouldQueue
             $job?->failed($e->getMessage());
             $sep->user?->notify(new SeparationFinished($sep));
         }
+    }
+
+    /**
+     * The worker died or timed out mid-job (handle() never reached its catch): don't leave the song "processing" forever.
+     */
+    public function failed(?\Throwable $e): void
+    {
+        $sep = Separation::find($this->separationId);
+        if (!$sep || $sep->status === Separation::DONE) return;
+        $sep->update(['status' => Separation::FAILED, 'error' => 'The song could not be separated. Try another file or try again later.']);
+        $sep->progress()?->failed($e?->getMessage() ?: 'Stopped');
     }
 
     /**
