@@ -46,6 +46,12 @@ Base URL: `/api/v1`. Bearer tokens (Laravel Sanctum). Every response uses one en
 | GET / DELETE | `/separations/{id}` | progress, tempo, key, stems with waveform points; delete |
 | GET | `/separations/{id}/stems/{name}` | download one stem (MP3) |
 
+## Admin dashboard
+
+`/admin` on the website, for accounts with the admin role: stats, players (disable, temporary password, sign out,
+make admin), the groove library (add, edit, hide, delete) and stem separation (retry failed songs, delete).
+Make an existing account an admin with `php artisan qsounds:admin you@example.com` (`--remove` to undo).
+
 ## Groove library
 
 `php artisan db:seed` loads the starter grooves from `database/seeders/data/grooves.json`, the same list the app
