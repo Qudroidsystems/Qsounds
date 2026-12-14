@@ -45,6 +45,7 @@
                 <svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
             </button>
             @auth
+                @if (auth()->user()->isAdmin())<a href="{{ route('admin.dashboard') }}" class="btn btn-gold btn-sm hide-sm">Admin</a>@endif
                 <a href="{{ route('account') }}" class="btn btn-line btn-sm hide-sm">{{ \Illuminate\Support\Str::limit(auth()->user()->name, 22) }}</a>
                 <form method="post" action="{{ route('logout') }}" class="hide-sm">@csrf<button class="btn btn-line btn-sm">Sign out</button></form>
             @else
@@ -87,6 +88,7 @@
             <h4>Account</h4>
             @auth
                 <a href="{{ route('account') }}">My account</a>
+                @if (auth()->user()->isAdmin())<a href="{{ route('admin.dashboard') }}">Admin dashboard</a>@endif
             @else
                 <a href="{{ route('login') }}">Sign in</a>
                 <a href="{{ route('register') }}">Create an account</a>
