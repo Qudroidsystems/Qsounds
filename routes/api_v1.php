@@ -26,8 +26,20 @@ use Illuminate\Support\Facades\Route;
 // ── Public ──────────────────────────────────────────────────────────────
 Route::get('health', fn () => response()->json([
     'success' => true,
-    'data'    => ['app' => config('app.name'), 'api' => 'v1', 'time' => now()->toIso8601String()],
+    'data'    => [
+        'app'  => config('app.name'),
+        'api'  => 'v1',
+        'time' => now()->toIso8601String(),
+        // Whether songs can be split into stems here; if not, the apps split them on the device.
+        'separation' => app(\App\Services\Audio\ServerAudio::class)->canSeparate(),
+    ],
 ]))->name('health');
+
+// What this server can do (stem separation: tools, worker, and why not).
+Route::get('capabilities', fn () => response()->json([
+    'success' => true,
+    'data'    => ['audio' => app(\App\Services\Audio\ServerAudio::class)->status()],
+]))->middleware('throttle:60,1')->name('capabilities');
 
 Route::prefix('auth')->name('auth.')->middleware('throttle:auth')->group(function () {
     Route::post('register', [AuthController::class, 'register'])->name('register');
@@ -80,6 +92,10 @@ Route::middleware(['auth:sanctum', 'api.active', 'throttle:api'])->group(functio
     Route::post('separations', [SeparationController::class, 'store'])->middleware('throttle:10,60')->name('separations.store');
     Route::get('separations/{separation}', [SeparationController::class, 'show'])->name('separations.show');
     Route::get('separations/{separation}/stems/{name}', [SeparationController::class, 'stem'])->name('separations.stem');
+    // Stems split on the player's own computer, kept in the cloud: create, upload each stem, finish.
+    Route::post('separations/device', [SeparationController::class, 'storeFromDevice'])->middleware('throttle:30,60')->name('separations.device');
+    Route::put('separations/{separation}/stems/{name}', [SeparationController::class, 'uploadStem'])->middleware('throttle:60,60')->name('separations.stem.upload');
+    Route::post('separations/{separation}/finish', [SeparationController::class, 'finish'])->name('separations.finish');
     Route::delete('separations/{separation}', [SeparationController::class, 'destroy'])->name('separations.destroy');
 
     // AI: groove from a description, practice coach from a timing report.
