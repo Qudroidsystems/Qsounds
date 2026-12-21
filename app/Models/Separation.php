@@ -13,8 +13,16 @@ class Separation extends Model
     public const RUNNING = 'running';
     public const DONE = 'done';
     public const FAILED = 'failed';
+    /** Split on the player's computer; its stems are still being uploaded. */
+    public const UPLOADING = 'uploading';
 
-    protected $fillable = ['user_id', 'title', 'source_path', 'stem_count', 'status', 'job_id', 'bpm', 'song_key', 'chords', 'duration_ms', 'stems', 'error'];
+    public const ORIGIN_SERVER = 'server';
+    public const ORIGIN_DEVICE = 'device';
+
+    /** Stem names a device may upload. */
+    public const STEM_NAMES = ['Vocals', 'Drums', 'Bass', 'Other', 'Guitar', 'Piano', 'Instrumental'];
+
+    protected $fillable = ['user_id', 'title', 'source_path', 'stem_count', 'origin', 'status', 'job_id', 'bpm', 'song_key', 'chords', 'duration_ms', 'stems', 'error'];
 
     protected function casts(): array
     {
@@ -57,9 +65,18 @@ class Separation extends Model
             'id'          => $this->id,
             'title'       => $this->title,
             'stem_count'  => $this->stem_count,
+            'origin'      => $this->origin ?? self::ORIGIN_SERVER,
             'status'      => $this->status === self::QUEUED || $this->status === self::RUNNING ? 'processing' : $this->status,
-            'progress'    => $this->status === self::DONE ? 100 : (int) ($p?->progress ?? 0),
-            'message'     => $p?->message ?? ($this->status === self::QUEUED ? 'Waiting in the queue' : null),
+            'progress'    => match ($this->status) {
+                self::DONE      => 100,
+                self::UPLOADING => (int) round(100 * count($this->stems ?? []) / max(1, $this->stem_count)),
+                default         => (int) ($p?->progress ?? 0),
+            },
+            'message'     => $p?->message ?? match ($this->status) {
+                self::QUEUED    => 'Waiting in the queue',
+                self::UPLOADING => 'Uploading stems',
+                default         => null,
+            },
             'bpm'         => $this->bpm,
             'key'         => $this->song_key,
             'chords'      => $this->status === self::DONE ? ($this->chords ?? []) : [],

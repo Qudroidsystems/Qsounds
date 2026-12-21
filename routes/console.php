@@ -16,6 +16,27 @@ Schedule::command('queue:work --queue=default --stop-when-empty --max-time=50 --
 Schedule::command('sanctum:prune-expired --hours=24')->daily();
 Schedule::command('model:prune')->daily();
 
+// Songs from a device whose stems never finished uploading: drop them after two days.
+Schedule::call(function () {
+    \App\Models\Separation::where('status', \App\Models\Separation::UPLOADING)
+        ->where('updated_at', '<', now()->subDays(2))
+        ->each(function ($s) { $s->deleteFiles(); $s->delete(); });
+})->daily()->name('qsounds:prune-stale-uploads');
+
+// What this server can do with audio: Demucs, ffmpeg, a queue worker.
+\Illuminate\Support\Facades\Artisan::command('qsounds:audio-check', function (\App\Services\Audio\ServerAudio $audio) {
+    $audio->refresh();
+    $s = $audio->status();
+    $this->table(['Check', 'Result'], [
+        ['Mode (QSOUNDS_SERVER_SEPARATION)', $s['mode']],
+        ['Demucs (' . config('services.audio.demucs') . ')', $s['demucs'] ? 'found' : 'missing'],
+        ['ffmpeg (' . config('services.audio.ffmpeg') . ')', $s['ffmpeg'] ? 'found' : 'missing'],
+        ['Queue worker (last 5 min)', $s['worker'] ? 'running' : 'not seen'],
+        ['Songs split on this server', $s['separation'] ? 'yes' : 'no: ' . $s['reason']],
+    ]);
+    return 0;
+})->purpose('Check whether this server can split songs into stems');
+
 // Give an existing account the admin role (it can then open /admin on the website).
 \Illuminate\Support\Facades\Artisan::command('qsounds:admin {email} {--remove : take the admin role away}', function (string $email) {
     \Spatie\Permission\Models\Role::findOrCreate(\App\Models\User::ROLE_ADMIN, 'web');

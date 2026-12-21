@@ -16,7 +16,7 @@ class SeparationController extends Controller
     {
         $status = $request->query('status');
         $list = Separation::with('user')
-            ->when($status === 'working', fn ($w) => $w->whereIn('status', [Separation::QUEUED, Separation::RUNNING]))
+            ->when($status === 'working', fn ($w) => $w->whereIn('status', [Separation::QUEUED, Separation::RUNNING, Separation::UPLOADING]))
             ->when(in_array($status, [Separation::DONE, Separation::FAILED], true), fn ($w) => $w->where('status', $status))
             ->latest()->paginate(30)->withQueryString();
 

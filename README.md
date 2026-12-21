@@ -30,7 +30,8 @@ Base URL: `/api/v1`. Bearer tokens (Laravel Sanctum). Every response uses one en
 
 | Method | Path | |
 | --- | --- | --- |
-| GET | `/health` | server check |
+| GET | `/health` | server check; `separation` says whether songs can be split here |
+| GET | `/capabilities` | audio tools on this server (Demucs, ffmpeg, queue worker) and why separation is off |
 | POST | `/auth/register`, `/auth/login` | returns `token` and `user` |
 | POST | `/auth/forgot-password`, `/auth/reset-password` | 6-digit code by e-mail |
 | GET / PATCH | `/auth/me` | profile |
@@ -45,6 +46,13 @@ Base URL: `/api/v1`. Bearer tokens (Laravel Sanctum). Every response uses one en
 | GET / POST | `/separations` | list, or upload a song (`file`, `stems` = 2, 4 or 6) to split into stems; or send the raw audio as the body (`Content-Type: audio/*`, `?stems=&title=`, file name in `X-Filename`) |
 | GET / DELETE | `/separations/{id}` | progress, tempo, key, stems with waveform points; delete |
 | GET | `/separations/{id}/stems/{name}` | download one stem (MP3) |
+| POST | `/separations/device` | a song split on the player's computer, to keep in the cloud (`title`, `stems`, `bpm`, `key`, `chords`, `duration_ms`) |
+| PUT | `/separations/{id}/stems/{name}` | upload one stem of a device song (`file` + `peaks`, or raw body + `X-Peaks`); `name`: Vocals, Drums, Bass, Other, Guitar, Piano, Instrumental |
+| POST | `/separations/{id}/finish` | all stems uploaded: the song is ready on every device |
+
+When the server can't split songs, `POST /separations` answers **503** with `code: separation_unavailable`, and the apps
+split the song on the device instead. `QSOUNDS_SERVER_SEPARATION` (`auto`, `on`, `off`) decides; `auto` needs Demucs,
+ffmpeg and a permanent queue worker. Check with `php artisan qsounds:audio-check`.
 
 ## Admin dashboard
 

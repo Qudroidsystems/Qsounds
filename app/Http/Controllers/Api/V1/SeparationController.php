@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api\V1;
 use App\Jobs\SeparateStems;
 use App\Models\JobProgress;
 use App\Models\Separation;
+use App\Services\Audio\ServerAudio;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
 
@@ -31,8 +32,18 @@ class SeparationController extends ApiController
      *    `stems` and `title` in the query string and the file name in X-Filename (or `filename`).
      *    Some hosts' firewalls refuse every multipart file upload; a raw body gets through.
      */
-    public function store(Request $request)
+    public function store(Request $request, ServerAudio $audio)
     {
+        // Refuse before reading the song: a host without Demucs would leave it queued forever.
+        $status = $audio->status();
+        if (!$status['separation']) {
+            return $this->fail(
+                ($status['reason'] ? $status['reason'] . ' ' : '') . 'Split the song on your device instead.',
+                503,
+                'separation_unavailable',
+            );
+        }
+
         $this->takeRawUpload($request);
 
         $data = $request->validate([
@@ -85,6 +96,108 @@ class SeparationController extends ApiController
         return Storage::disk('local')->download($stem['path'], $separation->title . ' - ' . $name . '.' . ($stem['format'] ?? 'mp3'));
     }
 
+    /**
+     * A song split on the player's own computer, to keep its stems in the cloud.
+     * Then PUT each stem to /separations/{id}/stems/{name} and POST /separations/{id}/finish.
+     */
+    public function storeFromDevice(Request $request)
+    {
+        $data = $request->validate([
+            'title'       => 'required|string|max:191',
+            'stems'       => 'nullable|in:2,4,6',
+            'bpm'         => 'nullable|numeric|min:20|max:400',
+            'key'         => 'nullable|string|max:20',
+            'duration_ms' => 'nullable|integer|min:0|max:86400000',
+            'chords'      => 'nullable|array|max:5000',
+            'chords.*'    => 'array|size:3',
+        ]);
+
+        $user = $request->user();
+        $kept = Separation::where('user_id', $user->id)->where('origin', Separation::ORIGIN_DEVICE)->count();
+        $max = (int) config('qsounds.max_cloud_songs', 50);
+        if ($kept >= $max) {
+            return $this->fail("Your cloud holds {$max} songs at most. Delete one to make room.", 429, 'cloud_full');
+        }
+
+        $sep = Separation::create([
+            'user_id'     => $user->id,
+            'title'       => $data['title'],
+            'source_path' => '',
+            'stem_count'  => (int) ($data['stems'] ?? 4),
+            'origin'      => Separation::ORIGIN_DEVICE,
+            'status'      => Separation::UPLOADING,
+            'bpm'         => $data['bpm'] ?? null,
+            'song_key'    => $data['key'] ?? null,
+            'duration_ms' => (int) ($data['duration_ms'] ?? 0),
+            'chords'      => $this->cleanChords($data['chords'] ?? []),
+            'stems'       => [],
+        ]);
+
+        return $this->ok($sep->toApi(), 'Ready for the stems.', 201);
+    }
+
+    /**
+     * One stem of a device song: multipart `file` (+ optional `peaks` array), or the raw audio as the body
+     * (+ optional X-Peaks header holding a JSON array). Sending a stem again replaces it.
+     */
+    public function uploadStem(Request $request, Separation $separation, string $name)
+    {
+        $this->own($request, $separation);
+        if ($separation->origin !== Separation::ORIGIN_DEVICE) {
+            return $this->fail('Stems of this song are made on the server.', 409, 'not_a_device_song');
+        }
+        $name = collect(Separation::STEM_NAMES)->first(fn ($n) => strcasecmp($n, $name) === 0);
+        if (!$name) {
+            return $this->fail('Unknown stem. Use one of: ' . implode(', ', Separation::STEM_NAMES) . '.', 422, 'unknown_stem');
+        }
+
+        $this->takeRawUpload($request, 'stem.mp3');
+        if (!$request->has('peaks') && $request->hasHeader('X-Peaks')) {
+            $request->merge(['peaks' => json_decode((string) $request->header('X-Peaks'), true)]);
+        }
+        $request->validate([
+            'file'    => 'required|file|max:61440|mimes:mp3,wav,m4a,aac,flac,ogg,mpga,mp4',
+            'peaks'   => 'nullable|array|max:2000',
+            'peaks.*' => 'numeric|min:0|max:1',
+        ], [
+            'file.max'   => 'The stem is too big (60 MB at most).',
+            'file.mimes' => 'Send an audio file: MP3, WAV, M4A, FLAC or OGG.',
+        ]);
+
+        $file = $request->file('file');
+        $format = strtolower($file->getClientOriginalExtension() ?: 'mp3');
+        if ($format === 'mpga') $format = 'mp3';
+        $stems = collect($separation->stems ?? [])->reject(fn ($s) => $s['name'] === $name);
+        $existing = collect($separation->stems ?? [])->firstWhere('name', $name);
+        if ($existing) Storage::disk('local')->delete($existing['path']);
+
+        $path = $file->storeAs($separation->folder(), strtolower($name) . '.' . $format, 'local');
+        $stems->push([
+            'name'   => $name,
+            'path'   => $path,
+            'format' => $format,
+            'peaks'  => array_map(fn ($v) => round((float) $v, 3), $request->input('peaks', [])),
+        ]);
+        $separation->update(['stems' => $stems->values()->all()]);
+
+        return $this->ok($separation->fresh()->toApi(), "{$name} saved.");
+    }
+
+    /** All stems of a device song are uploaded: the song is ready on every device. */
+    public function finish(Request $request, Separation $separation)
+    {
+        $this->own($request, $separation);
+        if ($separation->origin !== Separation::ORIGIN_DEVICE) {
+            return $this->fail('Only a song split on a device is finished this way.', 409, 'not_a_device_song');
+        }
+        if (empty($separation->stems)) {
+            return $this->fail('Upload at least one stem first.', 422, 'no_stems');
+        }
+        $separation->update(['status' => Separation::DONE, 'error' => null]);
+
+        return $this->ok($separation->fresh()->toApi(), 'Saved to your cloud.');
+    }
+
     public function destroy(Request $request, Separation $separation)
     {
         $this->own($request, $separation);
@@ -95,7 +208,7 @@ class SeparationController extends ApiController
     }
 
     /** A raw audio body becomes the request's `file`, so validation and storage stay the same. */
-    protected function takeRawUpload(Request $request): void
+    protected function takeRawUpload(Request $request, string $defaultName = 'song.mp3'): void
     {
         if ($request->files->has('file')) return; // not hasFile(): that caches the file list before we add ours
         $type = strtolower((string) $request->header('Content-Type'));
@@ -119,8 +232,18 @@ class SeparationController extends ApiController
         app()->terminating(fn () => @unlink($tmp));
 
         // X-Filename may be percent-encoded (headers are ASCII only).
-        $name = basename(rawurldecode((string) ($request->header('X-Filename') ?: $request->query('filename') ?: 'song.mp3')));
+        $name = basename(rawurldecode((string) ($request->header('X-Filename') ?: $request->query('filename') ?: $defaultName)));
         $request->files->set('file', new \Illuminate\Http\UploadedFile($tmp, $name, null, null, true));
+    }
+
+    /** Chords as [start seconds, end seconds, name]. */
+    protected function cleanChords(array $chords): array
+    {
+        return array_values(array_map(fn ($c) => [
+            round((float) ($c[0] ?? 0), 3),
+            round((float) ($c[1] ?? 0), 3),
+            mb_substr((string) ($c[2] ?? ''), 0, 16),
+        ], $chords));
     }
 
     protected function own(Request $request, Separation $s): void
